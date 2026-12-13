@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Your quote</title><link rel="stylesheet" href="/style.css">
+<main class="card" id="app">Loading</main>
+<script>
+const app = document.getElementById('app'), params = location.search;
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const rs = n => '₹' + Number(n).toLocaleString('en-IN');
+async function load() {
+  const r = await fetch('/api/q' + params), q = await r.json();
+  if (!r.ok) return app.textContent = q.error;
+  const total = q.items.reduce((s, i) => s + Number(i.amount), 0);
+  app.innerHTML = `<h1>${esc(q.title)}</h1><p>Prepared for ${esc(q.client_name)}</p><p class="pre">${esc(q.scope)}</p>
+    <table>${q.items.map(i => `<tr><td>${esc(i.name)}</td><td>${rs(i.amount)}</td></tr>`).join('')}
+    <tr><td><b>Total</b></td><td><b>${rs(total)}</b></td></tr></table>
+    <p>Advance: ${rs(Math.round(total * q.advance_percent / 100))}. Valid until ${esc(q.valid_until)}.</p>
+    <p class="pre">${esc(q.terms)}</p>` + (q.expired ? '<p><b>This quote has expired.</b></p>'
+    : q.status === 'published' ? '<button class="go" data-a="accepted">Accept quote</button><button data-a="declined">Decline</button>'
+    : `<p><b>You ${esc(q.status)} this quote.</b></p>`);
+}
+app.onclick = async e => {
+  const answer = e.target.dataset.a;
+  if (!answer) return;
+  await fetch('/api/q' + params, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ answer }) });
+  load();
+};
+load();
+</script>

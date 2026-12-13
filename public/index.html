@@ -1,0 +1,65 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QuoteLink</title><link rel="stylesheet" href="/style.css">
+<main><h1>QuoteLink</h1><div id="app"></div></main>
+<script>
+const app = document.getElementById('app');
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const money = items => '₹' + items.reduce((s, i) => s + Number(i.amount), 0).toLocaleString('en-IN');
+let key = sessionStorage.getItem('key') || '', list = [], editing = null;
+
+async function api(method = 'GET', body) {
+  const r = await fetch('/api/quotes', { method, headers: { 'x-key': key, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+function login(msg = '') {
+  app.innerHTML = `<div class="card"><label>Password<input id="pw" type="password"></label><button id="in">Log in</button><p>${esc(msg)}</p></div>`;
+  document.getElementById('in').onclick = () => { key = document.getElementById('pw').value; load(); };
+}
+async function load() {
+  try { list = await api(); sessionStorage.setItem('key', key); if (!editing) dashboard(); }
+  catch (e) { login(e.message); }
+}
+function dashboard() {
+  editing = null;
+  app.innerHTML = list.map((q, i) => `<div class="card"><b>${esc(q.title)}</b> for ${esc(q.client_name)}
+    <p>${money(q.items)}, ${esc(q.status)}${q.viewed_at ? ', seen by client' : ''}</p>
+    ${['draft','published'].includes(q.status) ? `<button data-edit="${i}">Edit</button>` : ''}
+    ${q.status !== 'draft' ? `<a href="/q.html?id=${q.id}&preview=1" target="_blank">Preview</a>
+    <button data-copy="${q.id}">Copy client link</button>` : ''}</div>`).join('')
+    || '<div class="card">No quotes yet. Ask Claude to create one.</div>';
+}
+function edit(q) {
+  editing = q;
+  const f = (label, id, value, type = 'text') => `<label>${label}<input id="${id}" type="${type}" value="${esc(value)}"></label>`;
+  const t = (label, id, value) => `<label>${label}<textarea id="${id}" rows="4">${esc(value)}</textarea></label>`;
+  app.innerHTML = `<div class="card">${f('Client', 'client_name', q.client_name)}${f('Title', 'title', q.title)}
+    ${t('What the client gets', 'scope', q.scope)}
+    ${t('Items, one per line as name | amount', 'items', q.items.map(i => i.name + ' | ' + i.amount).join('\n'))}
+    ${f('Advance %', 'advance_percent', q.advance_percent, 'number')}${f('Valid until', 'valid_until', q.valid_until, 'date')}
+    ${t('Terms', 'terms', q.terms)}
+    <button data-save="${q.status}">Save</button><button class="go" data-save="published">Publish</button><button data-back>Back</button></div>`;
+}
+app.onclick = async e => {
+  const d = e.target.dataset;
+  if (d.edit) edit(list[d.edit]);
+  if ('back' in d) dashboard();
+  if (d.copy) { await navigator.clipboard.writeText(location.origin + '/q.html?id=' + d.copy); e.target.textContent = 'Copied'; }
+  if (d.save) {
+    const v = id => document.getElementById(id).value.trim();
+    const items = v('items').split('\n').filter(Boolean).map(line => {
+      const [name, amount] = line.split('|');
+      return { name: name.trim(), amount: Number((amount || '').replace(/[₹,\s]/g, '') || NaN) };
+    });
+    if (items.some(i => !Number.isFinite(i.amount))) return alert('Write each item as name | amount');
+    try {
+      await api('PUT', { id: editing.id, client_name: v('client_name'), title: v('title'), scope: v('scope'), items,
+        advance_percent: Number(v('advance_percent')), valid_until: v('valid_until'), terms: v('terms'), status: d.save });
+      editing = null; load();
+    } catch (err) { alert(err.message); }
+  }
+};
+key ? load() : login();
+setInterval(() => key && !editing && list && app.querySelector('#pw') === null && load(), 5000);
+</script>
